@@ -34,37 +34,26 @@ Automatically convert **Morphe patch repositories** into installable **NexFusion
 3. Select **Read and write permissions** and click **Save**.
    > This is required so the workflow can create GitHub Releases, upload `.nxb` files, and update/close conversion issues.
 
-### 3. (Optional) Add OpenAI-Compatible AI Credentials
+### 3. (Optional) Add AI Credentials (NVIDIA NIM, Cloudflare, OpenCode)
 
 Deterministic patches (simple hooks, composables, early returns) convert **without** any API key.
-To also port complex Morphe patches using AI, add your own OpenAI-compatible credentials under **Settings → Secrets and variables → Actions → New repository secret**:
+To also port complex Morphe patches using AI, add one or more of the following provider secrets under **Settings → Secrets and variables → Actions → New repository secret**. The converter automatically falls back across whichever providers you configure:
 
-| Secret | Required | Description |
-|--------|----------|-------------|
-| `OPENAI_API_KEY` | Optional | Your API key for any OpenAI-compatible provider (or comma-separated keys in `OPENAI_API_KEYS`). |
-| `OPENAI_BASE_URL` | Optional | Base URL of your provider (defaults to `https://api.openai.com/v1`). |
-| `OPENAI_MODEL` | Optional | Model ID to use (defaults to `gpt-4o`, then `gpt-4o-mini`; or comma-separated models in `OPENAI_MODELS`). |
+#### Recommended Providers
 
-#### Example OpenAI-Compatible Configurations
+| Provider | GitHub Secrets | Notes |
+|----------|----------------|-------|
+| **NVIDIA NIM** | `NVIDIA_NIM_API_KEY` *(or comma-separated `NVIDIA_NIM_API_KEYS`)*, optional `NVIDIA_NIM_MODEL` | Uses top-tier models (`nvidia/nemotron-3-ultra-550b-a55b`, `qwen/qwen4-35b-a3b`, `minimaxai/minimax-m3.1-flash`). |
+| **OpenCode** | `OPENCODE_API_KEY` *(or comma-separated `OPENCODE_API_KEYS`)* | Free/fast Zen models (`deepseek-v4.1-flash-free`, `mimo-v2.6-flash-free`, `big-pickle`). |
+| **Cloudflare Workers AI** | `CLOUDFLARE_API_TOKEN` *(or `CLOUDFLARE_API_TOKENS`)* + `CLOUDFLARE_ACCOUNT_ID` | Runs `@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, and `@cf/qwen/qwen2.5-coder-32b-instruct`. |
 
-- **OpenAI:**
-  - `OPENAI_API_KEY`: `sk-...`
-  - `OPENAI_BASE_URL`: *(leave unset)*
-  - `OPENAI_MODEL`: `gpt-4o`
-- **OpenRouter:**
-  - `OPENAI_API_KEY`: `sk-or-...`
-  - `OPENAI_BASE_URL`: `https://openrouter.ai/api/v1`
-  - `OPENAI_MODEL`: `qwen/qwen-2.5-coder-32b-instruct`
-- **Groq:**
-  - `OPENAI_API_KEY`: `gsk_...`
-  - `OPENAI_BASE_URL`: `https://api.groq.com/openai/v1`
-  - `OPENAI_MODEL`: `llama-3.3-70b-versatile`
-- **NVIDIA NIM:**
-  - `OPENAI_API_KEY`: `nvapi-...`
-  - `OPENAI_BASE_URL`: `https://integrate.api.nvidia.com/v1`
-  - `OPENAI_MODEL`: `qwen/qwen3-coder-480b-a35b-instruct`
+#### Custom OpenAI-Compatible Provider *(Optional)*
 
-*(The converter also optionally recognizes `NVIDIA_NIM_API_KEY`, `OPENCODE_API_KEY`, and `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` if you prefer provider-specific secrets.)*
+You can also use any custom OpenAI-compatible endpoint (OpenRouter, Groq, self-hosted vLLM/Ollama, etc.):
+
+- `OPENAI_API_KEY` *(or `OPENAI_API_KEYS`)*
+- `OPENAI_BASE_URL` *(optional, defaults to `https://api.openai.com/v1`)*
+- `OPENAI_MODEL` *(optional, or `OPENAI_MODELS`)*
 
 ---
 

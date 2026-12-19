@@ -108,15 +108,15 @@ class MorpheParser {
     }
 
     private val packageDirAliases = mapOf(
-        "com.google.android.youtube" to "youtube",
-        "com.google.android.apps.youtube.music" to "music",
-        "com.reddit.frontpage" to "reddit",
-        "com.spotify.music" to "spotify",
-        "com.crunchyroll.crunchyroid" to "crunchyroll",
-        "com.google.android.apps.maps" to "maps",
-        "com.google.android.apps.photos" to "photos",
-        "com.twitter.android" to "twitter",
-        "org.videolan.vlc" to "vlc",
+        "com.google.android.youtube" to listOf("youtube"),
+        "com.google.android.apps.youtube.music" to listOf("music"),
+        "com.reddit.frontpage" to listOf("reddit"),
+        "com.spotify.music" to listOf("spotify"),
+        "com.crunchyroll.crunchyroid" to listOf("crunchyroll"),
+        "com.google.android.apps.maps" to listOf("maps"),
+        "com.google.android.apps.photos" to listOf("photos", "googlephotos"),
+        "com.twitter.android" to listOf("twitter"),
+        "org.videolan.vlc" to listOf("vlc"),
     )
 
     private fun findPatchFiles(rootDir: File, targetPackage: String): List<File> {
@@ -140,13 +140,12 @@ class MorpheParser {
                     .filter { it.isFile && it.extension == "kt" }
                     .forEach { results.add(it) }
             }
-            return results.distinct()
         }
 
-        // 2. Fallback to known package aliases across any root package (app/morphe/patches/<alias>, app/template/patches/<alias>, etc.)
-        val alias = packageDirAliases[targetPackage]
+        // 2. Also match known package aliases across any root package (union with step 1 so shared Compatibility doesn't shadow app patches)
+        val aliases = packageDirAliases[targetPackage].orEmpty()
         val pkgLeaf = targetPackage.substringAfterLast('.')
-        val dirNames = listOfNotNull(alias, pkgLeaf).distinct()
+        val dirNames = (aliases + pkgLeaf).distinct()
         patchesDir.walkTopDown()
             .filter { it.isDirectory && it.name.lowercase() in dirNames }
             .forEach { dir ->

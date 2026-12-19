@@ -66,12 +66,14 @@ class BundleBuilder(private val config: ConversionConfig) {
             dexkit = "2.3.0"
             gson = "2.15.0"
             kotlinxCoroutinesAndroid = "1.11.0"
+            annotation = "1.9.1"
 
             [libraries]
             nexfusion-patcher = { group = "io.github.a092devs.nexfusion", name = "patcher", version.ref = "patcher" }
             dexkit = { group = "org.luckypray", name = "dexkit", version.ref = "dexkit" }
             gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
             kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutinesAndroid" }
+            annotation = { group = "androidx.annotation", name = "annotation", version.ref = "annotation" }
 
             [plugins]
             nexfusion-bundle = { id = "nexfusion.bundle", version.ref = "nexfusionBuildLogic" }
@@ -134,6 +136,8 @@ class BundleBuilder(private val config: ConversionConfig) {
         val pkg = "io.github.a092devs.nexfusion.bundle.${safePackageSuffix()}"
 
         File(bundleDir, "build.gradle.kts").writeText("""
+            import org.gradle.api.tasks.compile.JavaCompile
+
             plugins {
                 alias(libs.plugins.nexfusion.bundle)
             }
@@ -156,6 +160,11 @@ class BundleBuilder(private val config: ConversionConfig) {
                         excludes += listOf("META-INF/**", "kotlin/**")
                     }
                 }
+
+                compileOptions {
+                    sourceCompatibility = JavaVersion.VERSION_17
+                    targetCompatibility = JavaVersion.VERSION_17
+                }
             }
 
             nexfusionBundle {
@@ -169,10 +178,15 @@ class BundleBuilder(private val config: ConversionConfig) {
 
             dependencies {
                 compileOnly(libs.nexfusion.patcher)
+                compileOnly(libs.annotation)
                 compileOnly(libs.dexkit)
                 implementation(libs.gson)
                 implementation(libs.kotlinx.coroutines.android)
                 runtimeOnly(libs.dexkit)
+            }
+
+            tasks.withType<JavaCompile>().configureEach {
+                options.encoding = "UTF-8"
             }
         """.trimIndent())
     }
