@@ -49,7 +49,7 @@ class ConverterTest {
 
             val resPatch = resourcePatch(
                 name = "Demo resource payload",
-                description = "Copies native libs",
+                description = "Copies native libs and applies a very long multi-sentence description that goes well beyond 140 characters to verify that both the generated patch and conversion report summarize descriptions cleanly.",
                 default = false,
             ) {
                 execute { }
@@ -84,6 +84,7 @@ class ConverterTest {
 
         val genRes = generated.first { it.name == "DemoResourcePayload" }
         assertFalse(genRes.hasRuntimeHook)
+        assertTrue(genRes.description.length <= 140)
     }
 
     @Test

@@ -191,7 +191,7 @@ private val exampleMethod = findMethodDirect {
 
 val ${baseStub.name} = patch(
     name = "${morphe.name}",
-    description = "${morphe.description}",
+    description = "$shortDesc",
     use = ${morphe.isEnabledByDefault},
 ) {
     runCatching {

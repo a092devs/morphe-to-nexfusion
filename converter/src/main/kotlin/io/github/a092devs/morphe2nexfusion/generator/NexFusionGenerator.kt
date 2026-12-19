@@ -23,7 +23,8 @@ class NexFusionGenerator {
     private fun convertPatch(morphe: MorphePatch, symbolName: String): NexFusionPatch {
         val imports = linkedSetOf("io.github.a092devs.nexfusion.patch")
         val safeName = escapeKotlinString(morphe.name)
-        val safeDesc = escapeKotlinString(summarizeDescription(morphe.description))
+        val shortDesc = summarizeDescription(morphe.description)
+        val safeDesc = escapeKotlinString(shortDesc)
         val topLevelDecls = StringBuilder()
         val bodyCode = StringBuilder()
 
@@ -149,7 +150,7 @@ class NexFusionGenerator {
 
         return NexFusionPatch(
             name = symbolName,
-            description = morphe.description,
+            description = shortDesc,
             use = morphe.isEnabledByDefault,
             dependencies = morphe.dependencies,
             preferences = morphe.preferences.map { it.key },
