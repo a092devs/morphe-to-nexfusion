@@ -1,6 +1,8 @@
 package io.github.a092devs.morphe2nexfusion
 
+import io.github.a092devs.morphe2nexfusion.converter.MorpheToNexFusionConverter
 import io.github.a092devs.morphe2nexfusion.generator.NexFusionGenerator
+import io.github.a092devs.morphe2nexfusion.model.ConversionConfig
 import io.github.a092devs.morphe2nexfusion.parser.MorpheParser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -133,5 +135,35 @@ class ConverterTest {
         assertEquals(listOf("590.1.0.55.111"), parser.extractTargetVersions(tempDir.toFile(), "com.facebook.katana"))
         val parsed = parser.parseDirectory(tempDir.toFile(), "com.facebook.katana")
         assertEquals(setOf("Hide sponsored posts", "Install beside Meta apps"), parsed.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `converter fails cleanly instead of bundling unported stubs when no hooks exist`(@TempDir tempDir: Path) {
+        val inputDir = File(tempDir.toFile(), "in").apply { mkdirs() }
+        val outputDir = File(tempDir.toFile(), "out").apply { mkdirs() }
+        val patchDir = File(inputDir, "patches/src/main/kotlin/app/demo").apply { mkdirs() }
+        File(patchDir, "StubOnly.kt").writeText(
+            """
+            package app.demo
+            internal val compat = Compatibility(packageName = "com.example.stubonly")
+            val stubPatch = resourcePatch(name = "Stub only", description = "Needs manual port") {
+                execute { }
+            }
+            """.trimIndent()
+        )
+
+        val result = MorpheToNexFusionConverter(
+            ConversionConfig(
+                inputDir = inputDir,
+                outputDir = outputDir,
+                packageName = "com.example.stubonly",
+                appName = "StubOnly",
+                bundleName = "stubonly",
+                patchVersion = "1.0.0",
+            )
+        ).convert()
+
+        assertFalse(result.success)
+        assertTrue(result.errors.any { it.contains("No patches could be ported with runtime hooks") })
     }
 }

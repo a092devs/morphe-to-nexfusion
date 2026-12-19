@@ -96,7 +96,15 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
 
         println("🏗️ Building .nxb bundle...")
         val builder = BundleBuilder(effectiveConfig)
-        var result = builder.build(workingPatches)
+        var portedPatches = workingPatches.filter { it.hasRuntimeHook }
+        if (portedPatches.isEmpty()) {
+            return ConversionResult(
+                success = false,
+                errors = listOf("No patches could be ported with runtime hooks (${workingPatches.size} total patches require manual porting).")
+            )
+        }
+        println("  Including ${portedPatches.size} ported patches in .nxb bundle (excluding ${workingPatches.size - portedPatches.size} unported stubs)")
+        var result = builder.build(portedPatches)
         for (attempt in 1..2) {
             if (result.success || !builder.lastErrorOutput.contains("compileReleaseKotlin")) break
             val failedNames = workingPatches.filter { p ->
@@ -115,16 +123,24 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
                     if (healed != null) workingPatches[i] = healed
                 }
             }
-            result = builder.build(workingPatches)
+            portedPatches = workingPatches.filter { it.hasRuntimeHook }
+            result = builder.build(portedPatches)
         }
         if (!result.success && builder.lastErrorOutput.contains("compileReleaseKotlin")) {
-            println("  ⚠️ Self-heal failed, reverting remaining failing AI patches to safe stubs...")
+            println("  ⚠️ Self-heal failed, excluding remaining failing AI patches from bundle...")
             for (i in workingPatches.indices) {
                 if (workingPatches[i].aiPorted && builder.lastErrorOutput.contains("${workingPatches[i].name}.kt")) {
                     workingPatches[i] = basePatches[i]
                 }
             }
-            result = builder.build(workingPatches)
+            portedPatches = workingPatches.filter { it.hasRuntimeHook }
+            if (portedPatches.isEmpty()) {
+                return ConversionResult(
+                    success = false,
+                    errors = listOf("All AI-ported patches failed compilation; no ported patches remain to bundle.")
+                )
+            }
+            result = builder.build(portedPatches)
         }
 
         if (result.success) {
@@ -133,21 +149,21 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
             val manualPairs = workingPatches.zip(morphePatches).filter { (nx, _) -> !nx.hasRuntimeHook }
             val report = buildString {
                 appendLine("### Conversion Report")
-                appendLine("- **Total patches:** ${workingPatches.size}")
-                appendLine("- **Deterministic runtime hooks:** ${detHooked.size}")
-                appendLine("- **AI-ported runtime hooks:** ${aiHooked.size}")
-                appendLine("- **Stubbed (needs manual porting):** ${manualPairs.size}")
+                appendLine("- **Total patches in source:** ${workingPatches.size}")
+                appendLine("- **Included in bundle (deterministic):** ${detHooked.size}")
+                appendLine("- **Included in bundle (AI-ported):** ${aiHooked.size}")
+                appendLine("- **Excluded (not ported):** ${manualPairs.size}")
                 val allPorted = detHooked + aiHooked
                 if (allPorted.isNotEmpty()) {
                     appendLine()
-                    appendLine("**Ported patches (${allPorted.size}):**")
+                    appendLine("**Ported patches in bundle (${allPorted.size}):**")
                     detHooked.forEach { (_, mp) -> appendLine("- ✅ **${mp.name}** *(deterministic)*") }
                     aiHooked.forEach { (_, mp) -> appendLine("- 🤖 **${mp.name}** *(AI-ported)*") }
                 }
                 if (manualPairs.isNotEmpty()) {
                     appendLine()
                     appendLine("<details>")
-                    appendLine("<summary>Stubbed patches (${manualPairs.size})</summary>")
+                    appendLine("<summary>Excluded unported patches (${manualPairs.size})</summary>")
                     appendLine()
                     manualPairs.forEach { (nx, mp) ->
                         val kind = if (mp.isResourcePatch) "resourcePatch" else "bytecodePatch"
