@@ -14,6 +14,9 @@ data class CliArgs(
     val packageName: String = "com.google.android.apps.youtube.music",
     val version: String = "unknown",
     val targets: String = "",
+    val pinSupported: String = "",
+    val include: String = "",
+    val exclude: String = "",
     val iconColor: String = "",
     val bundleName: String = "",
 )
@@ -25,6 +28,9 @@ private fun parseArgs(args: Array<String>): CliArgs {
     var packageName = "com.google.android.apps.youtube.music"
     var version = "unknown"
     var targets = ""
+    var pinSupported = ""
+    var include = ""
+    var exclude = ""
     var iconColor = ""
     var bundleName = ""
 
@@ -43,10 +49,13 @@ private fun parseArgs(args: Array<String>): CliArgs {
             "-p", "--package" -> packageName = nextVal()
             "-v", "--version" -> version = nextVal()
             "--targets" -> targets = nextVal()
+            "--pin-supported" -> pinSupported = nextVal()
+            "--include" -> include = nextVal()
+            "--exclude" -> exclude = nextVal()
             "--icon-color" -> iconColor = nextVal()
             "--bundle-name" -> bundleName = nextVal()
             "-h", "--help" -> {
-                println("Usage: converter -i <inputDir> -o <outputDir> [-a <appName>] [-p <packageName>] [-v <version>] [--targets <v1,v2>] [--icon-color <0xRRGGBB>] [--bundle-name <name>]")
+                println("Usage: converter -i <inputDir> -o <outputDir> [-a <appName>] [-p <packageName>] [-v <version>] [--targets <v1,v2>] [--pin-supported <v1,v2>] [--include <p1,p2>] [--exclude <p1,p2>] [--icon-color <0xRRGGBB>] [--bundle-name <name>]")
                 exitProcess(0)
             }
             else -> throw IllegalArgumentException("Unknown argument: $flag")
@@ -63,6 +72,9 @@ private fun parseArgs(args: Array<String>): CliArgs {
         packageName = packageName,
         version = version,
         targets = targets,
+        pinSupported = pinSupported,
+        include = include,
+        exclude = exclude,
         iconColor = iconColor,
         bundleName = bundleName,
     )
@@ -83,6 +95,9 @@ fun main(args: Array<String>) {
         packageName = cliArgs.packageName,
         patchVersion = cliArgs.version.ifBlank { "unknown" },
         targetVersions = cliArgs.targets.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        pinnedSupportedVersions = cliArgs.pinSupported.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        includePatches = cliArgs.include.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        excludePatches = cliArgs.exclude.split(",").map { it.trim() }.filter { it.isNotEmpty() },
         appIconColor = cliArgs.iconColor.takeIf { it.isNotBlank() }?.let { Integer.parseInt(it.replace("0x", "").replace("#", ""), 16) },
         bundleName = cliArgs.bundleName.takeIf { it.isNotBlank() } ?:
             "nexfusion-${cliArgs.app.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}-${cliArgs.version}-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))}"

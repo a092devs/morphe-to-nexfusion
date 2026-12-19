@@ -10,6 +10,9 @@ data class ConversionConfig(
     val patchVersion: String,
     val targetVersions: List<String> = emptyList(),
     val experimentalVersions: Set<String> = emptySet(),
+    val pinnedSupportedVersions: List<String> = emptyList(),
+    val includePatches: List<String> = emptyList(),
+    val excludePatches: List<String> = emptyList(),
     val appIconColor: Int? = null,
     val bundleName: String,
 )
@@ -33,6 +36,7 @@ data class MorphePatch(
     val hooks: List<MorpheHook> = emptyList(),
     val extensionClass: String? = null,
     val isEnabledByDefault: Boolean = false,
+    val isResourcePatch: Boolean = false,
     val sourceCode: String = "",
     val extensionSources: List<String> = emptyList(),
 )

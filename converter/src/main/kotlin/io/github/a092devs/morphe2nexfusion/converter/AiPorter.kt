@@ -168,7 +168,9 @@ val ${baseStub.name} = patch(
 Important rules:
 - There is NO `findClassDirect`! To look up a class by name, use `XposedHelpers.findClassIfExists("com.example.Foo", classLoader)`.
 - Inside `findMethodDirect { findMethod { matcher { ... } }.first() }`, `matcher` supports `name = "..."`, `returnType = "void" / "boolean" / "int"`, `paramCount = N`, `declaredClass = "..."`, `usingStrings(listOf("..."), StringMatchType.Contains)`.
-- Wrap hooks in `runCatching { ... }.onFailure { PatcherLog.info(it) { "..." } }`.
+- Only call `.hookMethod { ... }` on `::prop` (`KProperty0`), `Member`, or `DexMethod` — NEVER on `MethodData` directly (for `findMethodListDirect`, use `md.getMethodInstance(classLoader)` + `XposedBridge.hookMethod(m, object : XC_MethodHook() { ... })`).
+- Always import `io.github.a092devs.nexfusion.compat.XposedHelpers` if you reference `XposedHelpers`.
+- Wrap hooks in `runCatching { ... }.onFailure { err -> PatcherLog.info(err) { "..." } }` (use explicit `err ->` so `it` is never shadowed).
 - If you use `Intent`, `File`, `Context`, etc., import them (`android.content.Intent`, `java.io.File`, `android.content.Context`).
 - NEVER import `app.morphe.*`, `com.android.tools.smali.*`, or `de.robv.android.xposed.*`.
 - NEVER declare a `package` line in your output. Return ONLY valid Kotlin code inside a single ```kotlin code block.
@@ -183,7 +185,7 @@ ${morphe.sourceCode}
         return parseKotlinResponse(response, baseStub)
     }
 
-    fun fixCompileError(patch: NexFusionPatch, compilerErrors: String): NexFusionPatch? {
+    fun fixCompileError(patch: NexFusionPatch, compilerErrors: String, rotateModel: Boolean = false): NexFusionPatch? {
         if (!isEnabled) return null
         val fullCode = buildString {
             patch.imports.forEach { appendLine(if (it.startsWith("import ")) it else "import $it") }
@@ -195,7 +197,9 @@ Fix the Kotlin compilation errors in this NexFusion patch file.
 Keep `val ${patch.name} = patch(...)` and do NOT declare a `package` line.
 Rules:
 - Inside `before { ... }` / `after { ... }`, the lambda parameter is `it: XC_MethodHook.MethodHookParam` — use `it.result`, `it.args`, `it.thisObject` (NEVER bare `result`, `args`, `thisObject`).
-- There is NO `findClassDirect`; use `XposedHelpers.findClassIfExists("...", classLoader)` instead.
+- Only call `.hookMethod { ... }` on `::prop`, `Member`, or `DexMethod` — NEVER on `MethodData`. For `findMethodListDirect`, use `md.getMethodInstance(classLoader)` + `XposedBridge.hookMethod(m, ...)`.
+- There is NO `findClassDirect`; use `XposedHelpers.findClassIfExists("...", classLoader)` and always import `io.github.a092devs.nexfusion.compat.XposedHelpers` when used.
+- In `runCatching { ... }.onFailure { err -> PatcherLog.info(err) { "..." } }`, always use an explicit parameter name `err ->`.
 - Use only `io.github.a092devs.nexfusion.*`, `org.luckypray.dexkit.*`, and standard Android/Java/Kotlin APIs (import `android.content.Intent`, `android.content.Context`, `java.io.File`, etc. if used).
 Return ONLY the corrected Kotlin code inside a single ```kotlin block.
 
@@ -208,7 +212,7 @@ $fullCode
 ```
 """.trimIndent()
 
-        val response = callWithFallback(prompt, "self-heal '${patch.name}'") ?: return null
+        val response = callWithFallback(prompt, "self-heal '${patch.name}'", startOffset = if (rotateModel) 1 else 0) ?: return null
         return parseKotlinResponse(response, patch)
     }
 
@@ -258,12 +262,12 @@ $fullCode
         return text
     }
 
-    private fun callWithFallback(prompt: String, actionLabel: String): String? {
+    private fun callWithFallback(prompt: String, actionLabel: String, startOffset: Int = 0): String? {
         if (targets.isEmpty()) return null
         val sys = "You are an expert Android Xposed and DexKit Kotlin engineer. Output only clean, compilable Kotlin code."
         val n = targets.size
         for (offset in 0 until n) {
-            val idx = (stickyTargetIndex + offset) % n
+            val idx = (stickyTargetIndex + startOffset + offset) % n
             val target = targets[idx]
             val targetId = "${target.provider}:${target.model}"
             if (targetId in disabledTargets) continue
@@ -280,7 +284,7 @@ $fullCode
                 }
             """.trimIndent()
 
-            val timeoutSec = 40L
+            val timeoutSec = if (idx == stickyTargetIndex && startOffset == 0) 35L else 25L
             val req = HttpRequest.newBuilder()
                 .uri(URI.create(target.url))
                 .timeout(Duration.ofSeconds(timeoutSec))
@@ -295,9 +299,7 @@ $fullCode
                     val count = (timeoutCounts[targetId] ?: 0) + 1
                     timeoutCounts[targetId] = count
                     System.err.println("  [$targetId] ${err.javaClass.simpleName}: ${err.message}, trying fallback...")
-                    if (count >= 2) {
-                        disabledTargets.add(targetId)
-                    }
+                    disabledTargets.add(targetId)
                 }
                 .getOrNull() ?: continue
 

@@ -12,7 +12,7 @@ import java.util.regex.Pattern
 class MorpheParser {
 
     private val patchDeclPattern = Pattern.compile(
-        """val\s+(\w+)\s*=\s*(?:bytecodePatch|resourcePatch|patch)\s*\("""
+        """val\s+(\w+)\s*=\s*(bytecodePatch|resourcePatch|patch)\s*\("""
     )
     private val nameArgPattern = Pattern.compile("""name\s*=\s*"([^"]+)"""")
     private val descArgPattern = Pattern.compile("""description\s*=\s*"([^"]+)"""")
@@ -202,6 +202,7 @@ class MorpheParser {
         val preferences = extractPreferences(content)
 
         while (matcher.find()) {
+            val patchKind = matcher.group(2)
             val openParenIdx = matcher.end() - 1
             val argsBlock = extractBalancedParenContent(content, openParenIdx) ?: continue
             val nameMatcher = nameArgPattern.matcher(argsBlock)
@@ -231,6 +232,7 @@ class MorpheParser {
                     hooks = hooks,
                     extensionClass = extensionClass,
                     isEnabledByDefault = argsBlock.contains("use = true") || argsBlock.contains("default = true"),
+                    isResourcePatch = patchKind == "resourcePatch",
                     sourceCode = content.take(9000),
                     extensionSources = extSnippets,
                 )
