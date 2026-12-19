@@ -348,8 +348,8 @@ $fullCode
                         System.err.println("  [$targetId] ${err.javaClass.simpleName} ($count/3) — disabling for this run")
                         disabledTargets.add(targetId)
                     } else {
-                        cooldownUntilMs[targetId] = System.currentTimeMillis() + 60_000L
-                        System.err.println("  [$targetId] ${err.javaClass.simpleName}: ${err.message} (cooldown 60s)")
+                        cooldownUntilMs[targetId] = System.currentTimeMillis() + 10_000L
+                        System.err.println("  [$targetId] ${err.javaClass.simpleName}: ${err.message} (cooldown 10s)")
                     }
                 }
                 .getOrNull() ?: continue
@@ -367,11 +367,11 @@ $fullCode
                 val strikes = (rateLimitStrikes[targetId] ?: 0) + 1
                 rateLimitStrikes[targetId] = strikes
                 val retryAfterSec = res.headers().firstValue("Retry-After").orElse("")
-                    .toLongOrNull()?.coerceIn(5L, 120L)
+                    .toLongOrNull()?.coerceIn(5L, 15L)
                 val cooldownSec = retryAfterSec ?: when (strikes) {
-                    1 -> 15L
-                    2 -> 30L
-                    else -> 60L
+                    1 -> 5L
+                    2 -> 10L
+                    else -> 15L
                 }
                 cooldownUntilMs[targetId] = System.currentTimeMillis() + cooldownSec * 1000L
                 System.err.println("  [$targetId] HTTP 429 (cooldown ${cooldownSec}s), trying fallback...")
