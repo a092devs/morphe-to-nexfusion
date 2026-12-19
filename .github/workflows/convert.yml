@@ -432,6 +432,8 @@ jobs:
       - name: Comment on issue with release link
         if: github.event_name == 'issues'
         uses: actions/github-script@v7
+        env:
+          REPORT_BODY: ${{ steps.report.outputs.body }}
         with:
           script: |
             const release = await github.rest.repos.getReleaseByTag({
@@ -439,13 +441,14 @@ jobs:
               repo: context.repo.repo,
               tag: '${{ needs.convert.outputs.bundle_name }}'
             });
-            const report = `${{ steps.report.outputs.body }}`.trim();
+            const report = (process.env.REPORT_BODY || '').trim();
             const reportBlock = report ? '\n\n' + report : '';
+            const fullBody = '✅ Conversion complete!\n\n**Download:** [${{ needs.convert.outputs.bundle_name }}.nxb](' + release.data.html_url + '#assets)\n\n**Release page:** ' + release.data.html_url + reportBlock;
             await github.rest.issues.createComment({
               issue_number: ${{ github.event.issue.number }},
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: '✅ Conversion complete!\n\n**Download:** [${{ needs.convert.outputs.bundle_name }}.nxb](' + release.data.html_url + '#assets)\n\n**Release page:** ' + release.data.html_url + reportBlock
+              body: fullBody.length > 65000 ? fullBody.slice(0, 64900) + '\n\n*(Report truncated; see Release page for full breakdown.)*' : fullBody
             });
             await github.rest.issues.addLabels({
               issue_number: ${{ github.event.issue.number }},
