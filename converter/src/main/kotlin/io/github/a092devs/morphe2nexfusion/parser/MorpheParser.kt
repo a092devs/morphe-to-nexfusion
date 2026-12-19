@@ -447,22 +447,25 @@ class MorpheParser {
         }
 
         // 2. Early-return / constant-return patterns on fingerprinted methods
-        val retEarlyPat = Pattern.compile("""(\w+Fingerprint)\b[^;\n]*?returnEarly\s*\(\s*(true|false|-?\d+|null)\s*\)""", Pattern.DOTALL)
+        val retEarlyPat = Pattern.compile("""(\w+)\b[^;\n]*?(?:\.\s*method\s*)?\.\s*returnEarly\s*\(\s*(true|false|-?\d+|null)?\s*\)""", Pattern.DOTALL)
         val rm = retEarlyPat.matcher(body)
         while (rm.find()) {
             val fpName = rm.group(1)
-            val constVal = rm.group(2)
+            val constVal = rm.group(2)?.takeIf { it.isNotBlank() }
             val fp = fingerprints.find { it.name == fpName }
-            hooks.add(
-                MorpheHook(
-                    targetClass = "",
-                    targetMethod = fpName,
-                    hookType = "return_const",
-                    code = "",
-                    fingerprint = fp,
-                    returnConst = constVal,
+                ?: fingerprints.find { it.name.equals(fpName, ignoreCase = true) }
+            if (fp != null && (fp.strings.isNotEmpty() || fp.methodName.isNotEmpty())) {
+                hooks.add(
+                    MorpheHook(
+                        targetClass = "",
+                        targetMethod = fp.name,
+                        hookType = if (constVal == null) "return_void" else "return_const",
+                        code = "",
+                        fingerprint = fp,
+                        returnConst = constVal,
+                    )
                 )
-            )
+            }
         }
 
         // 3. Direct smali return-void or const/4 return at index 0

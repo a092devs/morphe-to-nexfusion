@@ -33,47 +33,60 @@ class AiPorter {
     private val openCodeKeys: List<String> = collectKeys("OPENCODE_API_KEYS", "OPENCODE_API_KEY")
 
     private val targets: List<EndpointTarget> = buildList {
+        val perProvider = mutableListOf<List<EndpointTarget>>()
+
         if (openAiKeys.isNotEmpty()) {
             val base = openAiBaseUrl.ifEmpty { "https://api.openai.com/v1" }.trimEnd('/')
             val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-            for (model in openAiModels) {
-                for (key in openAiKeys) {
-                    add(EndpointTarget("OpenAI", model, url, key))
+            perProvider.add(buildList {
+                for (model in openAiModels) {
+                    for (key in openAiKeys) {
+                        add(EndpointTarget("OpenAI", model, url, key))
+                    }
                 }
-            }
+            })
         }
-        val nimModels = buildList {
-            System.getenv("NVIDIA_NIM_MODEL")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            addAll(
-                listOf(
-                    "qwen/qwen4-35b-a3b",
-                    "poolside/laguna-xs-2.1",
-                    "nvidia/nemotron-3-ultra-550b-a55b",
-                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                    "nvidia/nemotron-3.5-lightning-30b-a3b",
-                    "nvidia/ising-calibration-1.5-31b",
-                ).filter { !contains(it) }
+
+        if (nimKeys.isNotEmpty()) {
+            val nimModels = buildList {
+                System.getenv("NVIDIA_NIM_MODEL")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                addAll(
+                    listOf(
+                        "qwen/qwen4-35b-a3b",
+                        "poolside/laguna-xs-2.1",
+                        "nvidia/nemotron-3-ultra-550b-a55b",
+                        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                        "nvidia/nemotron-3.5-lightning-30b-a3b",
+                        "nvidia/ising-calibration-1.5-31b",
+                    ).filter { !contains(it) }
+                )
+            }
+            perProvider.add(buildList {
+                for (model in nimModels) {
+                    for (key in nimKeys) {
+                        add(EndpointTarget("NIM", model, "https://integrate.api.nvidia.com/v1/chat/completions", key))
+                    }
+                }
+            })
+        }
+
+        if (openCodeKeys.isNotEmpty()) {
+            val ocModels = listOf(
+                "deepseek-v4.1-flash-free",
+                "mimo-v2.6-flash-free",
+                "big-pickle",
             )
-        }
-        for (model in nimModels) {
-            for (key in nimKeys) {
-                add(EndpointTarget("NIM", model, "https://integrate.api.nvidia.com/v1/chat/completions", key))
-            }
-        }
-
-        val ocModels = listOf(
-            "deepseek-v4.1-flash-free",
-            "mimo-v2.6-flash-free",
-            "big-pickle",
-        )
-        for (model in ocModels) {
-            for (key in openCodeKeys) {
-                add(EndpointTarget("OpenCode", model, "https://opencode.ai/zen/v1/chat/completions", key))
-            }
+            perProvider.add(buildList {
+                for (model in ocModels) {
+                    for (key in openCodeKeys) {
+                        add(EndpointTarget("OpenCode", model, "https://opencode.ai/zen/v1/chat/completions", key))
+                    }
+                }
+            })
         }
 
-        if (cfAccountId.isNotEmpty()) {
+        if (cfAccountId.isNotEmpty() && cfTokens.isNotEmpty()) {
             val cfModels = listOf(
                 "@cf/qwen/qwen3.8-27b",
                 "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
@@ -84,10 +97,20 @@ class AiPorter {
                 "@cf/mistralai/mistral-small-3.1-24b-instruct",
             )
             val cfUrl = "https://api.cloudflare.com/client/v4/accounts/$cfAccountId/ai/v1/chat/completions"
-            for (model in cfModels) {
-                for (token in cfTokens) {
-                    add(EndpointTarget("Cloudflare", model, cfUrl, token))
+            perProvider.add(buildList {
+                for (model in cfModels) {
+                    for (token in cfTokens) {
+                        add(EndpointTarget("Cloudflare", model, cfUrl, token))
+                    }
                 }
+            })
+        }
+
+        // Interleave providers round-robin so fallback hops to a different provider immediately
+        val maxLen = perProvider.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (list in perProvider) {
+                if (i < list.size) add(list[i])
             }
         }
     }
@@ -96,6 +119,7 @@ class AiPorter {
     private val timeoutCounts = HashMap<String, Int>()
     private val rateLimitStrikes = HashMap<String, Int>()
     private val cooldownUntilMs = HashMap<String, Long>()
+    private val providerCooldownUntilMs = HashMap<String, Long>()
     private var stickyTargetIndex = 0
     private var lastCallTimeMs = 0L
 
@@ -179,8 +203,10 @@ val ${baseStub.name} = patch(
 ```
 Important rules:
 - There is NO `findClassDirect`! To look up a class by name, use `XposedHelpers.findClassIfExists("com.example.Foo", classLoader)`.
+- Every `findMethodDirect` / `findMethodListDirect` MUST be declared as a top-level `private val` (NEVER a local `val` inside `patch { ... }`, because `::localVar` fails to compile).
 - Inside `findMethodDirect { findMethod { matcher { ... } }.first() }`, `matcher` supports `name = "..."`, `returnType = "void" / "boolean" / "int"`, `paramCount = N`, `declaredClass = "..."`, `usingStrings(listOf("..."), StringMatchType.Contains)`.
-- Only call `.hookMethod { ... }` on `::prop` (`KProperty0`), `Member`, or `DexMethod` — NEVER on `MethodData` directly (for `findMethodListDirect`, use `md.getMethodInstance(classLoader)` + `XposedBridge.hookMethod(m, object : XC_MethodHook() { ... })`).
+- Only call `.hookMethod { before { ... } }` on `::prop` (top-level `KProperty0`), `Member`, or `DexMethod` — NEVER on `MethodData` directly, and NEVER pass `{ before { ... } }` to `XposedBridge.hookMethod(...)` (for `XposedBridge.hookMethod`, pass `object : XC_MethodHook() { override fun beforeHookedMethod(param: MethodHookParam) { ... } }`).
+- To get a Java `Class<*>`, write `Foo::class.java` (NEVER `Foo::class.javaClass`).
 - Always import `io.github.a092devs.nexfusion.compat.XposedHelpers` if you reference `XposedHelpers`.
 - Wrap hooks in `runCatching { ... }.onFailure { err -> PatcherLog.info(err) { "..." } }` (use explicit `err ->` so `it` is never shadowed).
 - If you use `Intent`, `File`, `Context`, etc., import them (`android.content.Intent`, `java.io.File`, `android.content.Context`).
@@ -299,7 +325,12 @@ $fullCode
         // If all active targets are on cooldown, wait briefly (up to 15s) if one clears soon; otherwise skip cleanly.
         val activeTargets = targets.filter { "${it.provider}:${it.model}" !in disabledTargets }
         if (activeTargets.isEmpty()) return null
-        val minReadyAt = activeTargets.minOf { cooldownUntilMs["${it.provider}:${it.model}"] ?: 0L }
+        val minReadyAt = activeTargets.minOf {
+            maxOf(
+                cooldownUntilMs["${it.provider}:${it.model}"] ?: 0L,
+                providerCooldownUntilMs[it.provider] ?: 0L,
+            )
+        }
         if (minReadyAt > System.currentTimeMillis()) {
             val waitMs = minReadyAt - System.currentTimeMillis()
             if (waitMs <= 15_000L) {
@@ -314,8 +345,17 @@ $fullCode
             val target = targets[idx]
             val targetId = "${target.provider}:${target.model}"
             if (targetId in disabledTargets) continue
-            val readyAt = cooldownUntilMs[targetId] ?: 0L
-            if (System.currentTimeMillis() < readyAt) continue
+            val nowLoop = System.currentTimeMillis()
+            val readyAt = maxOf(
+                cooldownUntilMs[targetId] ?: 0L,
+                providerCooldownUntilMs[target.provider] ?: 0L,
+            )
+            if (nowLoop < readyAt) continue
+
+            val sinceLast = nowLoop - lastCallTimeMs
+            if (sinceLast in 0 until 450L) {
+                runCatching { Thread.sleep(450L - sinceLast) }
+            }
 
             val body = """
                 {
@@ -359,6 +399,7 @@ $fullCode
                 if (!content.isNullOrBlank()) {
                     stickyTargetIndex = idx
                     rateLimitStrikes[targetId] = 0
+                    providerCooldownUntilMs.remove(target.provider)
                     println("  [$targetId] $actionLabel succeeded")
                     return content
                 }
@@ -373,8 +414,10 @@ $fullCode
                     2 -> 10L
                     else -> 15L
                 }
-                cooldownUntilMs[targetId] = System.currentTimeMillis() + cooldownSec * 1000L
-                System.err.println("  [$targetId] HTTP 429 (cooldown ${cooldownSec}s), trying fallback...")
+                val until = System.currentTimeMillis() + cooldownSec * 1000L
+                cooldownUntilMs[targetId] = until
+                providerCooldownUntilMs[target.provider] = until
+                System.err.println("  [$targetId] HTTP 429 (provider ${target.provider} cooldown ${cooldownSec}s), trying fallback...")
             } else {
                 System.err.println("  [$targetId] $actionLabel HTTP ${res.statusCode()}, trying fallback...")
                 if (res.statusCode() in setOf(401, 402, 403, 404, 410)) {
