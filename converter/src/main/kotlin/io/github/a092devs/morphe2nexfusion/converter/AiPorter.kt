@@ -46,9 +46,13 @@ class AiPorter {
             System.getenv("NVIDIA_NIM_MODEL")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
             addAll(
                 listOf(
-                    "nvidia/nemotron-3-ultra-550b-a55b",
                     "qwen/qwen4-35b-a3b",
-                    "minimaxai/minimax-m3.1-flash",
+                    "poolside/laguna-xs-2.1",
+                    "nvidia/nemotron-3-ultra-550b-a55b",
+                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "nvidia/nemotron-3.5-lightning-30b-a3b",
+                    "nvidia/ising-calibration-1.5-31b",
                 ).filter { !contains(it) }
             )
         }
@@ -71,9 +75,13 @@ class AiPorter {
 
         if (cfAccountId.isNotEmpty()) {
             val cfModels = listOf(
-                "@cf/openai/gpt-oss-120b",
-                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/qwen/qwen3.8-27b",
+                "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
                 "@cf/qwen/qwen2.5-coder-32b-instruct",
+                "@cf/openai/gpt-oss-120b",
+                "@cf/meta/llama-4-scout-17b-16e-instruct",
+                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/mistralai/mistral-small-3.1-24b-instruct",
             )
             val cfUrl = "https://api.cloudflare.com/client/v4/accounts/$cfAccountId/ai/v1/chat/completions"
             for (model in cfModels) {
@@ -86,7 +94,10 @@ class AiPorter {
 
     private val disabledTargets = HashSet<String>()
     private val timeoutCounts = HashMap<String, Int>()
+    private val rateLimitStrikes = HashMap<String, Int>()
+    private val cooldownUntilMs = HashMap<String, Long>()
     private var stickyTargetIndex = 0
+    private var lastCallTimeMs = 0L
 
     private val client: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(12))
@@ -116,13 +127,14 @@ class AiPorter {
             "\n\nRelated Morphe extension code:\n" + morphe.extensionSources.joinToString("\n\n")
         }
 
+        val shortDesc = summarizeDescription(morphe.description)
         val prompt = """
 Convert the following Morphe build-time patch into a compilable NexFusion runtime patch Kotlin file.
 
 Target app: ${morphe.packageName}
 Symbol name (MUST be exact): `val ${baseStub.name} = patch(...)`
 Patch name: "${morphe.name}"
-Patch description: "${morphe.description}"
+Patch description (summarize into 1-2 short, clear lines, max 140 chars, no install instructions or history): "$shortDesc"
 Default enabled (`use`): ${morphe.isEnabledByDefault}
 
 Parsed fingerprints:
@@ -262,15 +274,48 @@ $fullCode
         return text
     }
 
+    private fun summarizeDescription(raw: String): String {
+        val cleaned = raw.replace(Regex("\\s+"), " ").trim()
+        if (cleaned.length <= 140) return cleaned
+        val firstSentenceEnd = cleaned.indexOf('.').takeIf { it in 20..140 }
+        return if (firstSentenceEnd != null) {
+            cleaned.substring(0, firstSentenceEnd + 1)
+        } else {
+            cleaned.take(137).trimEnd() + "..."
+        }
+    }
+
     private fun callWithFallback(prompt: String, actionLabel: String, startOffset: Int = 0): String? {
         if (targets.isEmpty()) return null
         val sys = "You are an expert Android Xposed and DexKit Kotlin engineer. Output only clean, compilable Kotlin code."
         val n = targets.size
+
+        val now = System.currentTimeMillis()
+        val elapsedSinceLast = now - lastCallTimeMs
+        if (elapsedSinceLast in 0 until 450L) {
+            runCatching { Thread.sleep(450L - elapsedSinceLast) }
+        }
+
+        // If all active targets are on cooldown, wait briefly (up to 15s) if one clears soon; otherwise skip cleanly.
+        val activeTargets = targets.filter { "${it.provider}:${it.model}" !in disabledTargets }
+        if (activeTargets.isEmpty()) return null
+        val minReadyAt = activeTargets.minOf { cooldownUntilMs["${it.provider}:${it.model}"] ?: 0L }
+        if (minReadyAt > System.currentTimeMillis()) {
+            val waitMs = minReadyAt - System.currentTimeMillis()
+            if (waitMs <= 15_000L) {
+                runCatching { Thread.sleep(waitMs) }
+            } else {
+                return null
+            }
+        }
+
         for (offset in 0 until n) {
             val idx = (stickyTargetIndex + startOffset + offset) % n
             val target = targets[idx]
             val targetId = "${target.provider}:${target.model}"
             if (targetId in disabledTargets) continue
+            val readyAt = cooldownUntilMs[targetId] ?: 0L
+            if (System.currentTimeMillis() < readyAt) continue
 
             val body = """
                 {
@@ -294,12 +339,18 @@ $fullCode
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build()
 
+            lastCallTimeMs = System.currentTimeMillis()
             val res = runCatching { client.send(req, HttpResponse.BodyHandlers.ofString()) }
                 .onFailure { err ->
                     val count = (timeoutCounts[targetId] ?: 0) + 1
                     timeoutCounts[targetId] = count
-                    System.err.println("  [$targetId] ${err.javaClass.simpleName}: ${err.message}, trying fallback...")
-                    disabledTargets.add(targetId)
+                    if (count >= 3) {
+                        System.err.println("  [$targetId] ${err.javaClass.simpleName} ($count/3) — disabling for this run")
+                        disabledTargets.add(targetId)
+                    } else {
+                        cooldownUntilMs[targetId] = System.currentTimeMillis() + 60_000L
+                        System.err.println("  [$targetId] ${err.javaClass.simpleName}: ${err.message} (cooldown 60s)")
+                    }
                 }
                 .getOrNull() ?: continue
 
@@ -307,10 +358,23 @@ $fullCode
                 val content = extractJsonContent(res.body())
                 if (!content.isNullOrBlank()) {
                     stickyTargetIndex = idx
+                    rateLimitStrikes[targetId] = 0
                     println("  [$targetId] $actionLabel succeeded")
                     return content
                 }
                 System.err.println("  [$targetId] $actionLabel returned empty content, trying fallback...")
+            } else if (res.statusCode() == 429) {
+                val strikes = (rateLimitStrikes[targetId] ?: 0) + 1
+                rateLimitStrikes[targetId] = strikes
+                val retryAfterSec = res.headers().firstValue("Retry-After").orElse("")
+                    .toLongOrNull()?.coerceIn(5L, 120L)
+                val cooldownSec = retryAfterSec ?: when (strikes) {
+                    1 -> 15L
+                    2 -> 30L
+                    else -> 60L
+                }
+                cooldownUntilMs[targetId] = System.currentTimeMillis() + cooldownSec * 1000L
+                System.err.println("  [$targetId] HTTP 429 (cooldown ${cooldownSec}s), trying fallback...")
             } else {
                 System.err.println("  [$targetId] $actionLabel HTTP ${res.statusCode()}, trying fallback...")
                 if (res.statusCode() in setOf(401, 402, 403, 404, 410)) {

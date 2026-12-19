@@ -23,7 +23,7 @@ class NexFusionGenerator {
     private fun convertPatch(morphe: MorphePatch, symbolName: String): NexFusionPatch {
         val imports = linkedSetOf("io.github.a092devs.nexfusion.patch")
         val safeName = escapeKotlinString(morphe.name)
-        val safeDesc = escapeKotlinString(morphe.description)
+        val safeDesc = escapeKotlinString(summarizeDescription(morphe.description))
         val topLevelDecls = StringBuilder()
         val bodyCode = StringBuilder()
 
@@ -158,6 +158,17 @@ class NexFusionGenerator {
             hasRuntimeHook = hasHook,
             aiPorted = false,
         )
+    }
+
+    private fun summarizeDescription(raw: String): String {
+        val cleaned = raw.replace(Regex("\\s+"), " ").trim()
+        if (cleaned.length <= 140) return cleaned
+        val firstSentenceEnd = cleaned.indexOf('.').takeIf { it in 20..140 }
+        return if (firstSentenceEnd != null) {
+            cleaned.substring(0, firstSentenceEnd + 1)
+        } else {
+            cleaned.take(137).trimEnd() + "..."
+        }
     }
 
     private fun escapeKotlinString(s: String): String {

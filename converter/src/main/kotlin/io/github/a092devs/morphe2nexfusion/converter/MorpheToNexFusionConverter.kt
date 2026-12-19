@@ -137,17 +137,24 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
                 appendLine("- **Deterministic runtime hooks:** ${detHooked.size}")
                 appendLine("- **AI-ported runtime hooks:** ${aiHooked.size}")
                 appendLine("- **Stubbed (needs manual porting):** ${manualPairs.size}")
-                appendLine()
-                appendLine("<details>")
-                appendLine("<summary>Patch breakdown</summary>")
-                appendLine()
-                detHooked.forEach { (_, mp) -> appendLine("- ✅ **${mp.name}** *(deterministic)*") }
-                aiHooked.forEach { (_, mp) -> appendLine("- 🤖 **${mp.name}** *(AI-ported)*") }
-                manualPairs.forEach { (nx, mp) ->
-                    val kind = if (mp.isResourcePatch) "resourcePatch" else "bytecodePatch"
-                    appendLine("- ⚠️ **${mp.name}** *([$kind] ${nx.description.ifBlank { nx.name }})*")
+                val allPorted = detHooked + aiHooked
+                if (allPorted.isNotEmpty()) {
+                    appendLine()
+                    appendLine("**Ported patches (${allPorted.size}):**")
+                    detHooked.forEach { (_, mp) -> appendLine("- ✅ **${mp.name}** *(deterministic)*") }
+                    aiHooked.forEach { (_, mp) -> appendLine("- 🤖 **${mp.name}** *(AI-ported)*") }
                 }
-                appendLine("</details>")
+                if (manualPairs.isNotEmpty()) {
+                    appendLine()
+                    appendLine("<details>")
+                    appendLine("<summary>Stubbed patches (${manualPairs.size})</summary>")
+                    appendLine()
+                    manualPairs.forEach { (nx, mp) ->
+                        val kind = if (mp.isResourcePatch) "resourcePatch" else "bytecodePatch"
+                        appendLine("- ⚠️ **${mp.name}** *([$kind] ${nx.description.ifBlank { mp.name }})*")
+                    }
+                    appendLine("</details>")
+                }
             }
             java.io.File(effectiveConfig.outputDir, "conversion-report.md").writeText(report)
         }
