@@ -97,4 +97,41 @@ class ConverterTest {
         File(dir2, "Compat.kt").writeText("""val p = bytecodePatch("x") { compatibleWith("com.other.app"("1.0")) }""")
         assertEquals(listOf("org.example.app", "com.other.app"), parser.detectAvailablePackages(tempDir.toFile()))
     }
+
+    @Test
+    fun `parses constant-based compatibilities and nested app subpackages`(@TempDir tempDir: Path) {
+        val compatDir = File(tempDir.toFile(), "patches/src/main/kotlin/app/morphe/patches/shared/compat").apply { mkdirs() }
+        File(compatDir, "AppCompatibilities.kt").writeText(
+            """
+            package app.morphe.patches.shared.compat
+            internal object AppCompatibilities {
+                const val FACEBOOK_PACKAGE = "com.facebook.katana"
+                const val FACEBOOK_TARGET_VERSION = "590.1.0.55.111"
+                fun facebook() = arrayOf(Compatibility(packageName = FACEBOOK_PACKAGE, targets = listOf(AppTarget(version = FACEBOOK_TARGET_VERSION))))
+            }
+            """.trimIndent()
+        )
+        val adsDir = File(tempDir.toFile(), "patches/src/main/kotlin/app/morphe/patches/facebook/ads").apply { mkdirs() }
+        File(adsDir, "HideAds.kt").writeText(
+            """
+            val hideAds = patch(name = "Hide sponsored posts", description = "Removes ads.") {
+                compatibleWith(*AppCompatibilities.facebook())
+            }
+            """.trimIndent()
+        )
+        val coexistDir = File(tempDir.toFile(), "patches/src/main/kotlin/app/morphe/patches/facebook/coexist").apply { mkdirs() }
+        File(coexistDir, "Coexist.kt").writeText(
+            """
+            val coexist = patch(name = "Install beside Meta apps", description = "Side by side for com.facebook.katana") {
+                compatibleWith(*AppCompatibilities.facebook())
+            }
+            """.trimIndent()
+        )
+
+        val parser = MorpheParser()
+        assertEquals(listOf("com.facebook.katana"), parser.detectAvailablePackages(tempDir.toFile()))
+        assertEquals(listOf("590.1.0.55.111"), parser.extractTargetVersions(tempDir.toFile(), "com.facebook.katana"))
+        val parsed = parser.parseDirectory(tempDir.toFile(), "com.facebook.katana")
+        assertEquals(setOf("Hide sponsored posts", "Install beside Meta apps"), parsed.map { it.name }.toSet())
+    }
 }

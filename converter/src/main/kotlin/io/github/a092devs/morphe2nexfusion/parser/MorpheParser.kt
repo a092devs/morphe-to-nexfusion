@@ -61,14 +61,24 @@ class MorpheParser {
         val patchesDir = File(rootDir, "patches/src/main/kotlin")
         if (!patchesDir.exists()) return emptyList()
         val found = LinkedHashSet<String>()
-        val pkgAssignPat = Pattern.compile("""(?:packageName\s*=\s*|PACKAGE_NAME\s*=\s*|compatibleWith\s*\(\s*)"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)"""")
+        val pkgAssignPat = Pattern.compile(
+            """(?:packageName\s*=\s*|\w*PACKAGE\w*\s*=\s*|compatibleWith\s*\(\s*)"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)""""
+        )
         patchesDir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
                 val m = pkgAssignPat.matcher(file.readText())
                 while (m.find()) {
                     val pkg = m.group(1).trim()
-                    if (pkg.isNotEmpty() && !pkg.startsWith("app.morphe.") && !pkg.startsWith("com.android.")) {
+                    if (pkg.isNotEmpty() &&
+                        !pkg.startsWith("app.morphe.") &&
+                        !pkg.startsWith("app.hush") &&
+                        !pkg.startsWith("com.android.") &&
+                        !pkg.startsWith("android.") &&
+                        !pkg.startsWith("java.") &&
+                        !pkg.startsWith("kotlin.") &&
+                        !pkg.endsWith(".hush")
+                    ) {
                         found.add(pkg)
                     }
                 }
@@ -77,18 +87,40 @@ class MorpheParser {
     }
 
     fun extractTargetVersions(rootDir: File, targetPackage: String): List<String> {
-        val patchFiles = findPatchFiles(rootDir, targetPackage)
+        val patchesDir = File(rootDir, "patches/src/main/kotlin")
+        val allKtFiles = if (patchesDir.exists()) {
+            patchesDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        } else emptyList()
+
+        // Collect string constants across the repo so AppTarget(version = SOME_CONST) resolves
+        val stringConsts = HashMap<String, String>()
+        val constPat = Pattern.compile("""(?:const\s+)?val\s+(\w+)\s*=\s*"([^"]+)"""")
+        for (file in allKtFiles) {
+            val cm = constPat.matcher(file.readText())
+            while (cm.find()) {
+                stringConsts[cm.group(1)] = cm.group(2)
+            }
+        }
+
+        val searchFiles = (findPatchFiles(rootDir, targetPackage) +
+            allKtFiles.filter { it.readText().contains("\"$targetPackage\"") }).distinct()
         val versions = LinkedHashSet<String>()
-        val targetPattern = Pattern.compile("""AppTarget\s*\(\s*(?:version\s*=\s*)?"([^"]+)"""")
+        val targetLitPattern = Pattern.compile("""AppTarget\s*\(\s*(?:version\s*=\s*)?"([^"]+)"""")
+        val targetConstPattern = Pattern.compile("""AppTarget\s*\(\s*(?:version\s*=\s*)?([A-Z][A-Z0-9_]+)""")
         val compatTargetPattern = Pattern.compile("""compatibleWith\s*\([^)]*"$targetPackage"\s*\(([^)]+)\)""")
         val versionsListPattern = Pattern.compile("""val\s+\w*VERSIONS?\w*\s*=\s*(?:listOf|setOf|arrayOf)\s*\(([^)]+)\)""", Pattern.DOTALL)
 
-        for (file in patchFiles) {
+        for (file in searchFiles) {
             val text = file.readText()
-            val m = targetPattern.matcher(text)
+            val m = targetLitPattern.matcher(text)
             while (m.find()) {
                 val v = m.group(1).trim()
                 if (v.isNotEmpty() && v != "null") versions.add(v)
+            }
+            val tcm = targetConstPattern.matcher(text)
+            while (tcm.find()) {
+                val resolved = stringConsts[tcm.group(1)]?.trim()
+                if (!resolved.isNullOrEmpty() && resolved != "null") versions.add(resolved)
             }
             val cm = compatTargetPattern.matcher(text)
             while (cm.find()) {
@@ -126,54 +158,84 @@ class MorpheParser {
         return experimental
     }
 
-    private val packageDirAliases = mapOf(
-        "com.google.android.youtube" to listOf("youtube"),
-        "com.google.android.apps.youtube.music" to listOf("music"),
-        "com.reddit.frontpage" to listOf("reddit"),
-        "com.spotify.music" to listOf("spotify"),
-        "com.crunchyroll.crunchyroid" to listOf("crunchyroll"),
-        "com.google.android.apps.maps" to listOf("maps"),
-        "com.google.android.apps.photos" to listOf("photos", "googlephotos"),
-        "com.twitter.android" to listOf("twitter"),
-        "org.videolan.vlc" to listOf("vlc"),
-    )
-
     private fun findPatchFiles(rootDir: File, targetPackage: String): List<File> {
-        val results = mutableListOf<File>()
         val patchesDir = File(rootDir, "patches/src/main/kotlin")
-        if (!patchesDir.exists()) return results
+        if (!patchesDir.exists()) return emptyList()
 
-        // 1. Check any subdirectory whose Compatibility.kt / Constants.kt (or any .kt file) declares targetPackage
-        val matchedAppDirs = patchesDir.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" && it.readText().contains("\"$targetPackage\"") }
-            .mapNotNull { file ->
-                val parent = file.parentFile ?: return@mapNotNull null
-                if (parent.name in setOf("shared", "common", "misc")) parent.parentFile ?: parent else parent
-            }
-            .distinct()
+        val allKtFiles = patchesDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
             .toList()
 
-        if (matchedAppDirs.isNotEmpty()) {
-            matchedAppDirs.forEach { dir ->
-                dir.walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .forEach { results.add(it) }
+        // 1. Single-app repo: include all Kotlin files under patchesDir.
+        val detectedPackages = detectAvailablePackages(rootDir)
+        if (detectedPackages.size <= 1 && (detectedPackages.isEmpty() || detectedPackages.single() == targetPackage)) {
+            return allKtFiles
+        }
+
+        val fileContents = allKtFiles.associateWith { it.readText() }
+
+        // 2. Dynamically discover constants & Compatibility symbols/functions tied to targetPackage.
+        val pkgSymbols = HashSet<String>()
+        val constDeclPat = Pattern.compile("""(?:const\s+)?val\s+(\w+)\s*=\s*"([^"]+)"""")
+        for ((_, text) in fileContents) {
+            val cm = constDeclPat.matcher(text)
+            while (cm.find()) {
+                if (cm.group(2) == targetPackage) {
+                    pkgSymbols.add(cm.group(1))
+                }
             }
         }
 
-        // 2. Also match known package aliases across any root package (union with step 1 so shared Compatibility doesn't shadow app patches)
-        val aliases = packageDirAliases[targetPackage].orEmpty()
-        val pkgLeaf = targetPackage.substringAfterLast('.')
-        val dirNames = (aliases + pkgLeaf).distinct()
-        patchesDir.walkTopDown()
-            .filter { it.isDirectory && it.name.lowercase() in dirNames }
-            .forEach { dir ->
-                dir.walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .forEach { results.add(it) }
+        val compatSymbols = HashSet<String>()
+        val compatDeclPat = Pattern.compile("""(?:val|fun)\s+(\w+)\s*(?:\([^)]*\))?(?:\s*:\s*[^=]+)?\s*=\s*""")
+        for ((_, text) in fileContents) {
+            val m = compatDeclPat.matcher(text)
+            while (m.find()) {
+                val sym = m.group(1)
+                val tail = text.substring(m.end(), (m.end() + 800).coerceAtMost(text.length))
+                if (tail.contains("\"$targetPackage\"") || pkgSymbols.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(tail) }) {
+                    compatSymbols.add(sym)
+                }
             }
+        }
 
-        return results.distinct()
+        // 3. Collect any directory whose patch files call compatibleWith(...) with targetPackage or its Compatibility symbols.
+        val matchedDirs = LinkedHashSet<File>()
+        val compatCallPat = Pattern.compile("""compatibleWith\s*\(([^)]+)\)""")
+        for ((file, text) in fileContents) {
+            val m = compatCallPat.matcher(text)
+            var matchesTarget = false
+            while (m.find()) {
+                val arg = m.group(1)
+                if (arg.contains("\"$targetPackage\"") ||
+                    pkgSymbols.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(arg) } ||
+                    compatSymbols.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(arg) }
+                ) {
+                    matchesTarget = true
+                    break
+                }
+            }
+            if (matchesTarget) {
+                file.parentFile?.let { matchedDirs.add(it) }
+            }
+        }
+
+        // 4. Also match files in directories named after the package segments (e.g. com.foo.bar -> foo/bar)
+        val pkgSegments = targetPackage.split('.').filter { it.length >= 3 && it !in setOf("com", "org", "net", "app", "android", "google", "apps") }
+        for (file in allKtFiles) {
+            val dirName = file.parentFile?.name?.lowercase() ?: continue
+            if (dirName in pkgSegments && fileContents[file]?.contains("\"$targetPackage\"") == true) {
+                file.parentFile?.let { matchedDirs.add(it) }
+            }
+        }
+
+        val results = LinkedHashSet<File>()
+        for (dir in matchedDirs) {
+            dir.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { results.add(it) }
+        }
+        return results.toList()
     }
 
     private fun extractBalancedParenContent(content: String, openParenIndex: Int): String? {
