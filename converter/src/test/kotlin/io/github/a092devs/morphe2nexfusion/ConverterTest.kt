@@ -83,4 +83,18 @@ class ConverterTest {
         val genRes = generated.first { it.name == "DemoResourcePayload" }
         assertFalse(genRes.hasRuntimeHook)
     }
+
+    @Test
+    fun `detectAvailablePackages finds single and multiple packages`(@TempDir tempDir: Path) {
+        val dir1 = File(tempDir.toFile(), "patches/src/main/kotlin/app/one").apply { mkdirs() }
+        File(dir1, "Compat.kt").writeText("""internal const val PKG = "org.example.app" """.trim())
+        File(dir1, "Compat2.kt").writeText("""internal val c = Compatibility(packageName = "org.example.app")""")
+
+        val parser = MorpheParser()
+        assertEquals(listOf("org.example.app"), parser.detectAvailablePackages(tempDir.toFile()))
+
+        val dir2 = File(tempDir.toFile(), "patches/src/main/kotlin/app/two").apply { mkdirs() }
+        File(dir2, "Compat.kt").writeText("""val p = bytecodePatch("x") { compatibleWith("com.other.app"("1.0")) }""")
+        assertEquals(listOf("org.example.app", "com.other.app"), parser.detectAvailablePackages(tempDir.toFile()))
+    }
 }

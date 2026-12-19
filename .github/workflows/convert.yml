@@ -117,29 +117,27 @@ jobs:
             PATCH_VERSION=$(extract_field "Morphe Patch Version")
             TARGET_VERSIONS=$(extract_field "Target App Versions")
             PINNED_SUPPORTED_VERSIONS=""
-            SPECIFIC_PATCHES=$(extract_field "Specific Patches Only")
-            ADDITIONAL_INFO=$(printf '%s\n' "$BODY" | awk '$0 == "### Additional Information" {flag=1; next} /^### / {flag=0} flag' | sed 's/_No response_//g')
-            INCLUDE_PATCHES=""
-            EXCLUDE_PATCHES=""
-            if printf '%s' "$SPECIFIC_PATCHES" | grep -qi '\[x\]'; then
-              INCLUDE_PATCHES=$(printf '%s\n' "$ADDITIONAL_INFO" | grep -iE '^Only convert:' | head -n1 | sed -E 's/^Only convert:[[:space:]]*//I' | xargs)
-              EXCLUDE_PATCHES=$(printf '%s\n' "$ADDITIONAL_INFO" | grep -iE '^Skip:' | head -n1 | sed -E 's/^Skip:[[:space:]]*//I' | xargs)
-              if [[ -z "$INCLUDE_PATCHES" && -z "$EXCLUDE_PATCHES" ]]; then
-                INCLUDE_PATCHES=$(printf '%s\n' "$ADDITIONAL_INFO" | tr '\n' ',' | sed 's/,$//' | xargs)
-              fi
-            fi
+            SPECIFIC_PATCHES_RAW=$(printf '%s\n' "$BODY" | awk '$0 == "### Specific Patches" || $0 == "### Additional Information" {flag=1; next} /^### / {flag=0} flag' | sed 's/_No response_//g')
+            INCLUDE_PATCHES=$(printf '%s\n' "$SPECIFIC_PATCHES_RAW" | grep -iE '^Only convert:' | head -n1 | sed -E 's/^Only convert:[[:space:]]*//I' | xargs || true)
+            EXCLUDE_PATCHES=$(printf '%s\n' "$SPECIFIC_PATCHES_RAW" | grep -iE '^Skip:' | head -n1 | sed -E 's/^Skip:[[:space:]]*//I' | xargs || true)
             APP_ICON_COLOR=$(extract_field "App Icon Color (0xRRGGBB)")
             PATCH_REPO_URL=$(extract_field "Morphe Patch Repository URL")
             CREATE_RELEASE="true"
           fi
 
+          # Normalize GitHub repo URL (strip trailing /, .git, /tree/..., /blob/...)
+          PATCH_REPO_URL=$(printf '%s' "$PATCH_REPO_URL" | sed -E 's#/(tree|blob)/.*$##; s#\.git/?$##; s#/*$##')
+
           # Defaults
-          PACKAGE_NAME="${PACKAGE_NAME:-com.google.android.apps.youtube.music}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            PACKAGE_NAME="${PACKAGE_NAME:-com.google.android.apps.youtube.music}"
+          fi
           if [[ -z "$APP_NAME" && "$PACKAGE_NAME" == "com.google.android.apps.youtube.music" ]]; then
             APP_NAME="YouTube Music"
           fi
           TIMESTAMP=$(date -u +%Y%m%d)
           NAME_BASE="${APP_NAME:-${PACKAGE_NAME##*.}}"
+          NAME_BASE="${NAME_BASE:-bundle}"
           SAFE_APP_NAME=$(echo "$NAME_BASE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//')
 
           echo "app_name=$APP_NAME" >> $GITHUB_OUTPUT
@@ -189,7 +187,7 @@ jobs:
               issue_number: currentNum,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `⚠️ Duplicate request: **${{ steps.validate.outputs.app_name }}** (\`${pkg}\`) has already been requested in #${existing.number}. Closing this issue as a duplicate.`
+              body: `⚠️ Duplicate request: **${{ steps.validate.outputs.app_name || steps.validate.outputs.package_name }}** (\`${pkg}\`) was already requested in #${existing.number}.\n\nCheck #${existing.number} (or [Releases](${{ github.server_url }}/${{ github.repository }}/releases)) for the existing \`.nxb\` bundle, or reopen #${existing.number} to rebuild it. Closing this issue as a duplicate.`
             });
             await github.rest.issues.addLabels({
               issue_number: currentNum,
@@ -206,11 +204,11 @@ jobs:
             });
 
       - name: Comment on issue (if triggered by issue)
-        if: github.event_name == 'issues' && (steps.validate.outputs.package_name != '') && (steps.dedup.outputs.is_duplicate != 'true')
+        if: github.event_name == 'issues' && (steps.validate.outputs.patch_repo_url != '') && (steps.dedup.outputs.is_duplicate != 'true')
         uses: actions/github-script@v7
         with:
           script: |
-            const displayApp = '${{ steps.validate.outputs.app_name }}' || '${{ steps.validate.outputs.package_name }}';
+            const displayApp = '${{ steps.validate.outputs.app_name }}' || '${{ steps.validate.outputs.package_name }}' || 'Auto-detect';
             const patchVer = '${{ steps.validate.outputs.patch_version }}' || 'auto';
             await github.rest.issues.createComment({
               issue_number: ${{ github.event.issue.number }},
@@ -220,11 +218,11 @@ jobs:
             });
 
       - name: Rename issue with app name (if triggered by issue)
-        if: github.event_name == 'issues' && (steps.validate.outputs.package_name != '') && (steps.dedup.outputs.is_duplicate != 'true')
+        if: github.event_name == 'issues' && (steps.validate.outputs.patch_repo_url != '') && (steps.dedup.outputs.is_duplicate != 'true')
         uses: actions/github-script@v7
         with:
           script: |
-            const displayApp = '${{ steps.validate.outputs.app_name }}' || '${{ steps.validate.outputs.package_name }}';
+            const displayApp = '${{ steps.validate.outputs.app_name }}' || '${{ steps.validate.outputs.package_name }}' || 'Auto-detect';
             const patchVersion = '${{ steps.validate.outputs.patch_version }}';
             const versionStr = patchVersion ? patchVersion : 'auto';
             const newTitle = `[Convert] ${displayApp} - ${versionStr}`;
@@ -347,7 +345,7 @@ jobs:
           set -e
 
           if [[ $EXIT_CODE -ne 0 ]]; then
-            REASON=$(grep -E "No patches found|Path does not exist|Gradle build failed|Argument error" "$OUTPUT_DIR/converter.log" | tail -n 1 | sed 's/^[[:space:]]*-[[:space:]]*//')
+            REASON=$(grep -E "No patches found|Multiple apps found|No target package found|Path does not exist|Gradle build failed|Argument error" "$OUTPUT_DIR/converter.log" | tail -n 1 | sed 's/^[[:space:]]*-[[:space:]]*//')
             echo "failure_reason=${REASON:-Conversion or Gradle build failed}" >> $GITHUB_OUTPUT
             exit $EXIT_CODE
           fi

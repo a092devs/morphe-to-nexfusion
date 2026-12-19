@@ -1,78 +1,47 @@
 name: Patch Conversion Request
-description: Request conversion of a Morphe patch to NexFusion .nxb bundle
+description: Convert a Morphe patch repo into a NexFusion .nxb bundle
 title: "[Convert] New Patch Request"
 labels: ["convert-patch"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for requesting a patch conversion! Leave the issue title as-is — it will be updated automatically with the detected app name and version.
+        Fill in the repo URL below. Leave the issue title as-is — it updates automatically.
 
   - type: input
     id: patch_repo_url
     attributes:
       label: Morphe Patch Repository URL
-      description: GitHub URL to the Morphe patches repo (or fork)
+      description: GitHub URL of the Morphe patches repo
       placeholder: "https://github.com/MorpheApp/morphe-patches"
     validations:
       required: true
 
   - type: input
-    id: app_name
-    attributes:
-      label: Target App Name
-      description: Display name of the app (optional — auto-detected from the Morphe repo if left blank)
-      placeholder: "Leave blank to auto-detect from repo"
-    validations:
-      required: false
-
-  - type: input
     id: package_name
     attributes:
       label: Target App Package Name
-      description: Android package name of the target app
+      description: Optional for single-app repos (auto-detected); required for multi-app repos
       placeholder: "com.google.android.apps.youtube.music"
-    validations:
-      required: true
-
-  - type: input
-    id: patch_version
-    attributes:
-      label: Morphe Patch Version
-      description: Version from morphe-patches/gradle.properties (optional, auto-detected)
-      placeholder: "5.1.67"
-
-  - type: textarea
-    id: target_versions
-    attributes:
-      label: Target App Versions
-      description: Optional comma-separated list of app versions (auto-detected from the Morphe repo if left blank)
-      placeholder: "Leave blank to auto-detect from repo"
     validations:
       required: false
 
   - type: input
-    id: app_icon_color
+    id: app_name
     attributes:
-      label: App Icon Color (0xRRGGBB)
-      description: Brand color for the app card in NexFusion (optional)
-      placeholder: "0xFF0000"
-
-  - type: checkboxes
-    id: specific_patches
-    attributes:
-      label: Specific Patches Only
-      description: Convert only specific patches instead of all patches for this app
-      options:
-        - label: "I'll specify patches in the description below"
-          required: false
+      label: Target App Name
+      description: Optional — auto-detected from the repo if left blank
+      placeholder: "Leave blank to auto-detect"
+    validations:
+      required: false
 
   - type: textarea
     id: additional_info
     attributes:
-      label: Additional Information
-      description: Any specific patches to include/exclude, known issues, or special requirements
+      label: Specific Patches
+      description: Optional — leave blank to convert all patches for this app
       placeholder: |
-        Only convert: HideAds, BackgroundPlayback, SponsorBlock
+        Only convert: HideAds, BackgroundPlayback
         Skip: Debug patches
-        Known issue: Fingerprint X needs manual adjustment
+    validations:
+      required: false

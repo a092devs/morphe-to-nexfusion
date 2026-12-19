@@ -57,6 +57,25 @@ class MorpheParser {
         return patches.distinctBy { it.name }
     }
 
+    fun detectAvailablePackages(rootDir: File): List<String> {
+        val patchesDir = File(rootDir, "patches/src/main/kotlin")
+        if (!patchesDir.exists()) return emptyList()
+        val found = LinkedHashSet<String>()
+        val pkgAssignPat = Pattern.compile("""(?:packageName\s*=\s*|PACKAGE_NAME\s*=\s*|compatibleWith\s*\(\s*)"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)"""")
+        patchesDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val m = pkgAssignPat.matcher(file.readText())
+                while (m.find()) {
+                    val pkg = m.group(1).trim()
+                    if (pkg.isNotEmpty() && !pkg.startsWith("app.morphe.") && !pkg.startsWith("com.android.")) {
+                        found.add(pkg)
+                    }
+                }
+            }
+        return found.toList()
+    }
+
     fun extractTargetVersions(rootDir: File, targetPackage: String): List<String> {
         val patchFiles = findPatchFiles(rootDir, targetPackage)
         val versions = LinkedHashSet<String>()

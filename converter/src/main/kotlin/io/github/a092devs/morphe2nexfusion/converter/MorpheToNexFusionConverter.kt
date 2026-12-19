@@ -14,16 +14,42 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
     private val builder = BundleBuilder(config)
 
     fun convert(): ConversionResult {
+        val resolvedPackage = if (config.packageName.isBlank()) {
+            val detected = parser.detectAvailablePackages(config.inputDir)
+            when {
+                detected.size == 1 -> {
+                    println("  Auto-detected target package: ${detected.single()}")
+                    detected.single()
+                }
+                detected.size > 1 -> {
+                    return ConversionResult(
+                        success = false,
+                        errors = listOf("Multiple apps found in repo (${detected.joinToString(", ")}). Please specify Target App Package Name.")
+                    )
+                }
+                else -> {
+                    return ConversionResult(
+                        success = false,
+                        errors = listOf("No target package found in repo. Please specify Target App Package Name.")
+                    )
+                }
+            }
+        } else {
+            config.packageName
+        }
+
+        val workingConfig = if (resolvedPackage == config.packageName) config else config.copy(packageName = resolvedPackage)
+
         println("📥 Parsing Morphe patches...")
-        var morphePatches = parser.parseDirectory(config.inputDir, config.packageName)
-        if (config.includePatches.isNotEmpty()) {
+        var morphePatches = parser.parseDirectory(workingConfig.inputDir, workingConfig.packageName)
+        if (workingConfig.includePatches.isNotEmpty()) {
             morphePatches = morphePatches.filter { p ->
-                config.includePatches.any { inc -> p.name.contains(inc, ignoreCase = true) }
+                workingConfig.includePatches.any { inc -> p.name.contains(inc, ignoreCase = true) }
             }
         }
-        if (config.excludePatches.isNotEmpty()) {
+        if (workingConfig.excludePatches.isNotEmpty()) {
             morphePatches = morphePatches.filterNot { p ->
-                config.excludePatches.any { exc -> p.name.contains(exc, ignoreCase = true) }
+                workingConfig.excludePatches.any { exc -> p.name.contains(exc, ignoreCase = true) }
             }
         }
         println("  Found ${morphePatches.size} patches")
@@ -31,24 +57,24 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
         if (morphePatches.isEmpty()) {
             return ConversionResult(
                 success = false,
-                errors = listOf("No patches found for package: ${config.packageName}")
+                errors = listOf("No patches found for package: ${workingConfig.packageName}")
             )
         }
 
-        val upstreamExperimental = parser.extractExperimentalTargetVersions(config.inputDir, config.packageName) -
-            config.pinnedSupportedVersions.toSet()
-        val effectiveConfig = if (config.targetVersions.isEmpty()) {
-            val detected = parser.extractTargetVersions(config.inputDir, config.packageName)
-            val merged = (detected + config.pinnedSupportedVersions).distinct()
+        val upstreamExperimental = parser.extractExperimentalTargetVersions(workingConfig.inputDir, workingConfig.packageName) -
+            workingConfig.pinnedSupportedVersions.toSet()
+        val effectiveConfig = if (workingConfig.targetVersions.isEmpty()) {
+            val detected = parser.extractTargetVersions(workingConfig.inputDir, workingConfig.packageName)
+            val merged = (detected + workingConfig.pinnedSupportedVersions).distinct()
             if (merged.isNotEmpty()) {
                 println("  Auto-detected target versions: ${merged.joinToString(", ")}")
-                config.copy(targetVersions = merged, experimentalVersions = upstreamExperimental)
+                workingConfig.copy(targetVersions = merged, experimentalVersions = upstreamExperimental)
             } else {
-                config.copy(experimentalVersions = upstreamExperimental)
+                workingConfig.copy(experimentalVersions = upstreamExperimental)
             }
         } else {
-            val merged = (config.targetVersions + config.pinnedSupportedVersions).distinct()
-            config.copy(targetVersions = merged, experimentalVersions = upstreamExperimental)
+            val merged = (workingConfig.targetVersions + workingConfig.pinnedSupportedVersions).distinct()
+            workingConfig.copy(targetVersions = merged, experimentalVersions = upstreamExperimental)
         }
 
         println("🔄 Converting to NexFusion format...")
@@ -102,8 +128,8 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
         }
 
         if (result.success) {
-            val detHooked = workingPatches.filter { it.hasRuntimeHook && !it.aiPorted }
-            val aiHooked = workingPatches.filter { it.hasRuntimeHook && it.aiPorted }
+            val detHooked = workingPatches.zip(morphePatches).filter { (nx, _) -> nx.hasRuntimeHook && !nx.aiPorted }
+            val aiHooked = workingPatches.zip(morphePatches).filter { (nx, _) -> nx.hasRuntimeHook && nx.aiPorted }
             val manualPairs = workingPatches.zip(morphePatches).filter { (nx, _) -> !nx.hasRuntimeHook }
             val report = buildString {
                 appendLine("### Conversion Report")
@@ -111,14 +137,17 @@ class MorpheToNexFusionConverter(private val config: ConversionConfig) {
                 appendLine("- **Deterministic runtime hooks:** ${detHooked.size}")
                 appendLine("- **AI-ported runtime hooks:** ${aiHooked.size}")
                 appendLine("- **Stubbed (needs manual porting):** ${manualPairs.size}")
-                if (manualPairs.isNotEmpty()) {
-                    appendLine()
-                    appendLine("Patches requiring manual runtime porting:")
-                    manualPairs.forEach { (nx, mp) ->
-                        val kind = if (mp.isResourcePatch) "resourcePatch" else "bytecodePatch"
-                        appendLine("- [${kind}] **${mp.name}**: ${nx.description.ifBlank { nx.name }}")
-                    }
+                appendLine()
+                appendLine("<details>")
+                appendLine("<summary>Patch breakdown</summary>")
+                appendLine()
+                detHooked.forEach { (_, mp) -> appendLine("- ✅ **${mp.name}** *(deterministic)*") }
+                aiHooked.forEach { (_, mp) -> appendLine("- 🤖 **${mp.name}** *(AI-ported)*") }
+                manualPairs.forEach { (nx, mp) ->
+                    val kind = if (mp.isResourcePatch) "resourcePatch" else "bytecodePatch"
+                    appendLine("- ⚠️ **${mp.name}** *([$kind] ${nx.description.ifBlank { nx.name }})*")
                 }
+                appendLine("</details>")
             }
             java.io.File(effectiveConfig.outputDir, "conversion-report.md").writeText(report)
         }
