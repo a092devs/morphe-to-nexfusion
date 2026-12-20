@@ -52,13 +52,15 @@ class AiPorter {
                 System.getenv("NVIDIA_NIM_MODEL")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
                 addAll(
                     listOf(
+                        "minimaxai/minimax-m3.1-flash",
+                        "z-ai/glm-5.3-flash",
                         "qwen/qwen4-35b-a3b",
+                        "nvidia/nemotron-3.5-lightning-30b-a3b",
                         "poolside/laguna-xs-2.1",
-                        "nvidia/nemotron-3-ultra-550b-a55b",
+                        "moonshotai/kimi-k3.1-pro",
+                        "google/gemma-3-12b-it",
                         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                        "nvidia/nemotron-3.5-lightning-30b-a3b",
-                        "nvidia/ising-calibration-1.5-31b",
                     ).filter { !contains(it) }
                 )
             }
@@ -369,7 +371,7 @@ $fullCode
                 }
             """.trimIndent()
 
-            val timeoutSec = if (idx == stickyTargetIndex && startOffset == 0) 35L else 25L
+            val timeoutSec = if (idx == stickyTargetIndex && startOffset == 0) 60L else 45L
             val req = HttpRequest.newBuilder()
                 .uri(URI.create(target.url))
                 .timeout(Duration.ofSeconds(timeoutSec))
@@ -420,7 +422,7 @@ $fullCode
                 System.err.println("  [$targetId] HTTP 429 (provider ${target.provider} cooldown ${cooldownSec}s), trying fallback...")
             } else {
                 System.err.println("  [$targetId] $actionLabel HTTP ${res.statusCode()}, trying fallback...")
-                if (res.statusCode() in setOf(401, 402, 403, 404, 410)) {
+                if (res.statusCode() in setOf(400, 401, 402, 403, 404, 410)) {
                     disabledTargets.add(targetId)
                 }
             }
