@@ -90,7 +90,7 @@ jobs:
 
       - name: Validate and normalize inputs
         id: validate
-        if: github.event_name == 'workflow_dispatch' || (github.event.issue.state == 'open' && !contains(github.event.issue.labels.*.name, 'converted') && (contains(github.event.issue.labels.*.name, 'convert-patch') || contains(github.event.issue.labels.*.name, 'conversion-request') || startsWith(github.event.issue.title, '[Convert]')))
+        if: github.event_name == 'workflow_dispatch' || (github.event.issue.state == 'open' && !contains(github.event.issue.labels.*.name, 'converted') && (contains(github.event.issue.labels.*.name, 'convert-patch') || contains(github.event.issue.labels.*.name, 'conversion-request') || startsWith(github.event.issue.title, '[Convert]') || contains(github.event.issue.body, '### Morphe Patch Repository URL')))
         run: |
           # Get inputs from workflow_dispatch or issue body
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
