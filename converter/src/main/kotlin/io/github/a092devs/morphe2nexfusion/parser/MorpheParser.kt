@@ -12,7 +12,7 @@ import java.util.regex.Pattern
 class MorpheParser {
 
     private val patchDeclPattern = Pattern.compile(
-        """val\s+(\w+)\s*=\s*(bytecodePatch|resourcePatch|patch)\s*\("""
+        """val\s+(\w+)(?:\s*:\s*[\w<>?,.\s]+)?\s*=\s*(bytecodePatch|resourcePatch|patch)\s*\("""
     )
     private val nameArgPattern = Pattern.compile("""name\s*=\s*"([^"]+)"""")
     private val descArgPattern = Pattern.compile("""description\s*=\s*"([^"]+)"""")
@@ -109,35 +109,49 @@ class MorpheParser {
         val targetConstPattern = Pattern.compile("""AppTarget\s*\(\s*(?:version\s*=\s*)?([A-Z][A-Z0-9_]+)""")
         val compatTargetPattern = Pattern.compile("""compatibleWith\s*\([^)]*"$targetPackage"\s*\(([^)]+)\)""")
         val versionsListPattern = Pattern.compile("""val\s+\w*VERSIONS?\w*\s*=\s*(?:listOf|setOf|arrayOf)\s*\(([^)]+)\)""", Pattern.DOTALL)
+        val compatBlockStartPat = Pattern.compile("""Compatibility\s*\(""")
 
         for (file in searchFiles) {
             val text = file.readText()
-            val m = targetLitPattern.matcher(text)
-            while (m.find()) {
-                val v = m.group(1).trim()
-                if (v.isNotEmpty() && v != "null") versions.add(v)
-            }
-            val tcm = targetConstPattern.matcher(text)
-            while (tcm.find()) {
-                val resolved = stringConsts[tcm.group(1)]?.trim()
-                if (!resolved.isNullOrEmpty() && resolved != "null") versions.add(resolved)
-            }
-            val cm = compatTargetPattern.matcher(text)
-            while (cm.find()) {
-                val inner = cm.group(1)
-                val q = Pattern.compile(""""([^"]+)"""").matcher(inner)
-                while (q.find()) {
-                    val v = q.group(1).trim()
-                    if (v.isNotEmpty()) versions.add(v)
+            // If file defines multiple Compatibility(...) blocks (e.g. AppCompatibilities.kt),
+            // only scan the block(s) belonging to targetPackage.
+            val compatMatches = mutableListOf<String>()
+            val cbm = compatBlockStartPat.matcher(text)
+            while (cbm.find()) {
+                val block = extractBalancedParenContent(text, cbm.end() - 1) ?: continue
+                if (block.contains("\"$targetPackage\"")) {
+                    compatMatches.add(block)
                 }
             }
-            val lm = versionsListPattern.matcher(text)
-            while (lm.find()) {
-                val inner = lm.group(1)
-                val q = Pattern.compile(""""([^"]+)"""").matcher(inner)
-                while (q.find()) {
-                    val v = q.group(1).trim()
+            val scopedTexts = if (compatMatches.isNotEmpty()) compatMatches else listOf(text)
+            for (scoped in scopedTexts) {
+                val m = targetLitPattern.matcher(scoped)
+                while (m.find()) {
+                    val v = m.group(1).trim()
                     if (v.isNotEmpty() && v != "null") versions.add(v)
+                }
+                val tcm = targetConstPattern.matcher(scoped)
+                while (tcm.find()) {
+                    val resolved = stringConsts[tcm.group(1)]?.trim()
+                    if (!resolved.isNullOrEmpty() && resolved != "null") versions.add(resolved)
+                }
+                val cm = compatTargetPattern.matcher(scoped)
+                while (cm.find()) {
+                    val inner = cm.group(1)
+                    val q = Pattern.compile(""""([^"]+)"""").matcher(inner)
+                    while (q.find()) {
+                        val v = q.group(1).trim()
+                        if (v.isNotEmpty()) versions.add(v)
+                    }
+                }
+                val lm = versionsListPattern.matcher(scoped)
+                while (lm.find()) {
+                    val inner = lm.group(1)
+                    val q = Pattern.compile(""""([^"]+)"""").matcher(inner)
+                    while (q.find()) {
+                        val v = q.group(1).trim()
+                        if (v.isNotEmpty() && v != "null") versions.add(v)
+                    }
                 }
             }
         }
@@ -188,11 +202,19 @@ class MorpheParser {
 
         val compatSymbols = HashSet<String>()
         val compatDeclPat = Pattern.compile("""(?:val|fun)\s+(\w+)\s*(?:\([^)]*\))?(?:\s*:\s*[^=]+)?\s*=\s*""")
+        val nextDeclPat = Pattern.compile("""\n\s*(?:(?:private|internal|public|protected)\s+)?(?:(?:val|var|fun|object|class)\s+\w+)""")
         for ((_, text) in fileContents) {
             val m = compatDeclPat.matcher(text)
             while (m.find()) {
                 val sym = m.group(1)
-                val tail = text.substring(m.end(), (m.end() + 800).coerceAtMost(text.length))
+                val afterEq = text.substring(m.end(), (m.end() + 1200).coerceAtMost(text.length))
+                val openParen = afterEq.indexOf('(')
+                val tail = if (openParen in 0..40) {
+                    extractBalancedParenContent(afterEq, openParen)
+                        ?: afterEq.substring(0, nextDeclPat.matcher(afterEq).let { if (it.find()) it.start() else afterEq.length })
+                } else {
+                    afterEq.substring(0, nextDeclPat.matcher(afterEq).let { if (it.find()) it.start() else afterEq.length })
+                }
                 if (tail.contains("\"$targetPackage\"") || pkgSymbols.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(tail) }) {
                     compatSymbols.add(sym)
                 }
