@@ -1,5 +1,14 @@
 # morphe-to-nexfusion
 
+> [!WARNING]
+> **This repository has been archived and is no longer maintained.**
+>
+> Automated conversion of external Morphe patch repositories into runtime NexFusion `.nxb` bundles is not reliable and is no longer supported.
+>
+> **Want support for a specific app?** You can submit app requests directly in the **[NexFusion Telegram chat group](https://t.me/nexfusion_chat)**.
+
+---
+
 Convert **Morphe patch repositories** into installable **NexFusion `.nxb` bundles** using GitHub Actions — no PC or Android SDK needed.
 
 👉 **[Request a `.nxb` Bundle (Open Issue)](https://github.com/a092devs/morphe-to-nexfusion/issues/new?template=patch-conversion.yml)**
